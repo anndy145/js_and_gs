@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         中正大學單一入口自動化
 // @namespace    1
-// @version      2.0
-// @description  支援自動填寫與登入，帳密儲存於本地擴充空間，避免代碼洩漏
+// @version      2.1
+// @description  支援自動填寫與登入，帳密儲存於本地擴充空間，避免代碼洩漏（支援 Cloudflare 驗證）
 // @author       Andy 
 // @match        https://cas.ccu.edu.tw/login*
 // @match        https://portal.ccu.edu.tw/*
@@ -18,10 +18,11 @@
 
     // ========== 核心設定 ==========
     const SETTINGS = {
-        AUTO_LOGIN: 1,           // 1: 自動點擊登入, 0: 僅自動填寫
-        START_DELAY: 500,        // 進入頁面延遲
+        AUTO_LOGIN: 0,           // 1: 自動點擊登入, 0: 僅自動填寫
+        START_DELAY: 800,        // 進入頁面延遲
         SUBMIT_DELAY: 1000,      // 填寫完後延遲點擊
-        POLLING_INTERVAL: 800    // 檢查欄位頻率
+        POLLING_INTERVAL: 1000,  // 檢查欄位頻率
+        MAX_ATTEMPTS: 30         // 最大嘗試次數（等待 Turnstile 驗證）
     };
 
     // ========== 帳密管理功能 ==========
@@ -76,6 +77,35 @@
         return element.value === value;
     }
 
+    // 檢查 Cloudflare Turnstile 是否已完成驗證
+    function isTurnstileReady() {
+        const turnstileWidget = document.querySelector('.cf-turnstile, [data-sitekey], iframe[src*="challenges.cloudflare.com"]');
+        // 頁面上沒有 Turnstile，直接放行
+        if (!turnstileWidget) return true;
+
+        // 檢查隱藏的 response 欄位是否已有值（代表驗證通過）
+        const responseInputs = document.querySelectorAll(
+            'input[name="cf-turnstile-response"], input[name*="turnstile"], input[name="h-captcha-response"]'
+        );
+        for (const input of responseInputs) {
+            if (input.value && input.value.length > 0) return true;
+        }
+
+        // 也可透過 Turnstile 的成功 callback 判斷（檢查按鈕是否被啟用）
+        const submitBtn = document.querySelector('button[name="submitBtn"]');
+        if (submitBtn && !submitBtn.disabled) {
+            // 如果按鈕沒被停用，且 widget 已渲染完成（iframe 載入），可能已驗證
+            const iframe = document.querySelector('iframe[src*="challenges.cloudflare.com"]');
+            if (iframe) {
+                // 檢查 iframe 外層容器是否有成功狀態
+                const wrapper = iframe.closest('[data-sitekey]') || iframe.parentElement;
+                if (wrapper && wrapper.getAttribute('data-status') === 'solved') return true;
+            }
+        }
+
+        return false;
+    }
+
     function startProcess() {
         if (checkAutoJump()) return;
 
@@ -88,35 +118,53 @@
         }
 
         let attempts = 0;
-        const maxAttempts = 10;
+        let filled = false;
 
         const timer = setInterval(() => {
-            let userField, passField, submitBtn;
-            const url = window.location.href;
-
-            if (url.includes('cas.ccu.edu.tw')) {
-                userField = document.getElementById('username');
-                passField = document.getElementById('password');
-                submitBtn = document.querySelector('button[name="submitBtn"]');
+            // 先等 Cloudflare Turnstile 驗證通過
+            if (!isTurnstileReady()) {
+                console.log(`等待 Cloudflare 驗證中... (${attempts + 1}/${SETTINGS.MAX_ATTEMPTS})`);
+                if (attempts >= SETTINGS.MAX_ATTEMPTS) {
+                    clearInterval(timer);
+                    console.log("等待 Cloudflare 驗證超時，停止嘗試。");
+                }
+                attempts++;
+                return;
             }
 
-            if (userField && passField) {
-                const userDone = (userField.value === user) || forceFill(userField, user);
-                const passDone = (passField.value === pass) || forceFill(passField, pass);
+            // Turnstile 已通過，開始填寫
+            if (!filled) {
+                let userField, passField, submitBtn;
+                const url = window.location.href;
 
-                if (userDone && passDone) {
-                    clearInterval(timer);
-                    console.log("填入完成");
+                if (url.includes('cas.ccu.edu.tw')) {
+                    userField = document.getElementById('username');
+                    passField = document.getElementById('password');
+                    submitBtn = document.querySelector('button[name="submitBtn"]');
+                }
 
-                    if (SETTINGS.AUTO_LOGIN && submitBtn) {
-                        setTimeout(() => {
-                            submitBtn.click();
-                        }, SETTINGS.SUBMIT_DELAY);
+                if (userField && passField) {
+                    const userDone = (userField.value === user) || forceFill(userField, user);
+                    const passDone = (passField.value === pass) || forceFill(passField, pass);
+
+                    if (userDone && passDone) {
+                        filled = true;
+                        clearInterval(timer);
+                        console.log("Cloudflare 驗證已通過，帳密填入完成！");
+
+                        if (SETTINGS.AUTO_LOGIN && submitBtn) {
+                            setTimeout(() => {
+                                submitBtn.click();
+                            }, SETTINGS.SUBMIT_DELAY);
+                        }
                     }
                 }
             }
 
-            if (attempts >= maxAttempts) clearInterval(timer);
+            if (attempts >= SETTINGS.MAX_ATTEMPTS) {
+                clearInterval(timer);
+                console.log("超過最大嘗試次數，停止。");
+            }
             attempts++;
         }, SETTINGS.POLLING_INTERVAL);
     }
