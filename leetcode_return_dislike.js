@@ -82,7 +82,6 @@
     }
 
     // 取消原本為純圖示按鈕設定的固定正方形尺寸，
-    // 套用和 👍 按鈕相同的間距。
     button.classList.remove("aspect-1", "p-1.5", "gap-2");
     button.classList.add("gap-1", "px-3", "py-1");
 
@@ -91,7 +90,6 @@
     count.textContent = formatNumber(dislikes);
     count.title = `${dislikes.toLocaleString()} dislikes`;
 
-    // 直接插在圖示 div 後面，得到與 👍「圖示 + 11K」相同的結構。
     button.append(count);
     return true;
   }
@@ -110,8 +108,10 @@
 
       // 等待 React 將題目頁按鈕渲染完成。
       for (let attempt = 0; attempt < 20; attempt++) {
-        if (activeSlug !== slug) return;
-        if (insertCount(dislikes)) return;
+        if (activeSlug !== slug) 
+          return;
+        if (insertCount(dislikes)) 
+          return;
         await new Promise((resolve) => setTimeout(resolve, 300));
       }
     } catch (error) {
@@ -128,12 +128,8 @@
       return;
     }
 
-    // React 重繪按鈕後，自快取補回數字，不重複呼叫 API。
     const slug = getTitleSlug();
-    if (
-      slug &&
-      cache.has(slug) &&
-      !document.querySelector(`.${COUNT_CLASS}`)
+    if (slug && cache.has(slug) && !document.querySelector(`.${COUNT_CLASS}`)
     ) {
       insertCount(cache.get(slug));
     }
