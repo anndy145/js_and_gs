@@ -14,14 +14,14 @@
 (function() {
     'use strict';
 
-    // ========== 帳密管理功能 ==========
+    // 帳密
     GM_registerMenuCommand("更新/設定 登入資料", () => {
-        const u = prompt("請輸入您的身分證字號：", GM_getValue("ntust_idNo", ""));
-        const p = prompt("請輸入您的密碼：", "");
+        const u = prompt("身分證字號：", GM_getValue("ntust_idNo", ""));
+        const p = prompt("密碼：", "");
         if (u !== null && p !== null) {
             GM_setValue("ntust_idNo", u);
             GM_setValue("ntust_pass", p);
-            alert("登入資料已安全儲存，頁面即將重新整理！");
+            alert("登入資料已儲存");
             location.reload();
         }
     });
@@ -69,13 +69,11 @@
         let checkInterval = setInterval(() => {
             let captchaSolved = false;
 
-            // 檢查 Cloudflare Turnstile 驗證結果
             const turnstileResponse = document.querySelector('[name="cf-turnstile-response"]');
             if (turnstileResponse && turnstileResponse.value.trim() !== '') {
                 captchaSolved = true;
             }
 
-            // 檢查 hCaptcha 驗證結果 (如果瀏覽器是 Safari 會走到這個)
             const hcaptchaResponse = document.querySelector('[name="h-captcha-response"]');
             const recaptchaResponse = document.querySelector('[name="g-recaptcha-response"]');
             if ((hcaptchaResponse && hcaptchaResponse.value.trim() !== '') ||
@@ -83,20 +81,19 @@
                 captchaSolved = true;
             }
 
-            // 如果偵測到驗證成功
+ 
             if (captchaSolved) {
-                clearInterval(checkInterval); // 停止監聽，避免重複點擊
+                clearInterval(checkInterval); 
 
                 const submitBtn = document.getElementById('ctl00_ContentPlaceHolder1_btnSubmit');
                 if (submitBtn) {
                     console.log("驗證通過，準備自動點擊登入！");
-                    // 稍微延遲 0.5 秒再點擊，讓網頁動畫或後台狀態更新完畢，避免報錯
                     setTimeout(() => {
                         submitBtn.click();
                     }, 500);
                 }
             }
-        }, 500); // 每 500 毫秒檢查一次驗證碼狀態
+        }, 500); 
 
-    }, 500); // 等待網頁初始載入
+    }, 500);
 })();
