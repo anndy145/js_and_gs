@@ -1,116 +1,129 @@
 // ==UserScript==
 // @name         LeetCode problem 頁面顯示讚數與倒讚數
 // @namespace    andy.leetcode.votes
-// @version      1.0
-// @description  在 LeetCode 題目列表顯示讚數與倒讚數
-// @icon         https://leetcode.com/favicon.ico
+// @version      2.2
+// @description  在 Problems 和 Problem List 的通過率左側靠右排列讚數與倒讚數
 // @match        https://leetcode.com/*
+// @run-at       document-idle
 // @grant        none
 // ==/UserScript==
 
 (() => {
-  "use strict";
+  'use strict';
 
+  const rowSelector = 'a[data-e2e-locator="question-list-row"][data-e2e-slug]';
   const cache = new Map();
-  let timer = null;
+  const requests = [];
+  let active = 0;
+  let frame = 0;
 
-  const style = document.createElement("style");
+  const style = document.createElement('style');
   style.textContent = `
-    .lc-votes {
-      display: inline-flex;
-      gap: 8px;
-      margin-left: 10px;
+    span.lc-votes, span.lc-vote-counts {
+      display: none !important;
+    }
+    .lc-vote-counts > :first-child { color: #34c759; }
+    .lc-vote-counts > :last-child { color: #ff5c5c; }
+    ${rowSelector} span.lc-vote-counts {
+      display: inline-grid !important;
+      grid-template-columns: 66px 60px;
+      text-align: right;
+      align-self: center;
+      margin: 0 8px;
+      flex: none;
+      gap: 6px;
       font-size: 12px;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
-      opacity: 0.85;
     }
-    .lc-votes .up { color: #34c759; }
-    .lc-votes .down { color: #ff5c5c; }
   `;
-  document.head.appendChild(style);
+  document.head.append(style);
 
-  async function getVotes(slug) {
-    if (cache.has(slug)) return cache.get(slug);
+  async function fetchVotes(slug) {
+    const response = await fetch('/graphql/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: `query questionVotes($titleSlug: String!) {
+          question(titleSlug: $titleSlug) { likes dislikes }
+        }`,
+        variables: { titleSlug: slug },
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) return null;
+    const result = await response.json();
+    const votes = result.data?.question;
+    return Number.isInteger(votes?.likes) && Number.isInteger(votes?.dislikes)
+      ? votes : null;
+  }
 
-    const query = `
-      query questionVotes($titleSlug: String!) {
-        question(titleSlug: $titleSlug) {
-          likes
-          dislikes
-        }
-      }
-    `;
-
-    try {
-      const response = await fetch("/graphql/", {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          query,
-          variables: { titleSlug: slug },
-        }),
+  function drainQueue() {
+    while (active < 4 && requests.length) {
+      const { slug, resolve } = requests.shift();
+      active++;
+      fetchVotes(slug).then(resolve, () => resolve(null)).finally(() => {
+        active--;
+        drainQueue();
       });
-
-      const json = await response.json();
-      const votes = json?.data?.question ?? { likes: 0, dislikes: 0 };
-      cache.set(slug, votes);
-      return votes;
-    } catch {
-      return null;
     }
   }
 
-  function getSlug(href) {
-    const match = href.match(/\/problems\/([^/?#]+)/);
-    return match?.[1];
+  function getVotes(slug) {
+    if (!cache.has(slug)) {
+      cache.set(slug, new Promise((resolve) => requests.push({ slug, resolve })));
+      drainQueue();
+    }
+    return cache.get(slug);
   }
 
-  async function addVotes(link) {
-    if (link.dataset.lcVotesLoaded) return;
+  const pending = new WeakSet();
 
-    const slug = getSlug(link.getAttribute("href") || "");
-    if (!slug) return;
+  async function updateRow(row) {
+    const title = row.querySelector('.ellipsis.line-clamp-1');
+    if (!title || !/^\d+\.\s/.test(title.textContent.trim())) return;
 
-    link.dataset.lcVotesLoaded = "true";
+    const slug = row.dataset.e2eSlug;
+    const acceptance = Array.from(row.querySelectorAll('div, span, p')).find(
+      el => /^\d+(?:\.\d+)?%$/.test(el.textContent.trim()) &&
+        el.parentElement.contains(title)
+    );
+    if (!acceptance) return;
+    const existing = row.querySelector('.lc-vote-counts');
+    if (existing?.dataset.slug === slug && existing.nextElementSibling === acceptance) return;
+    if (pending.has(title)) return;
+    existing?.remove();
 
+    pending.add(title);
     const votes = await getVotes(slug);
-    if (!votes || link.querySelector(".lc-votes")) return;
+    pending.delete(title);
+    if (!votes || !row.contains(title) || !row.isConnected || row.dataset.e2eSlug !== slug) return;
 
-    const badge = document.createElement("span");
-    badge.className = "lc-votes";
-    badge.innerHTML = `
-      <span class="up">👍 ${votes.likes ?? 0}</span>
-      <span class="down">👎 ${votes.dislikes ?? 0}</span>
-    `;
-
-    link.appendChild(badge);
-  }
-
-  function scan() {
-    const links = document.querySelectorAll('a[href^="/problems/"]');
-
-    for (const link of links) {
-      // 只處理題目列表中的題名連結，避開導覽列等重複項目
-      if (link.textContent.trim().length > 0) {
-        addVotes(link);
-      }
+    const badge = document.createElement('span');
+    badge.className = 'lc-vote-counts';
+    badge.dataset.slug = slug;
+    badge.setAttribute('aria-label', `${votes.likes} 個讚，${votes.dislikes} 個倒讚`);
+    for (const [icon, count] of [['👍', votes.likes], ['👎', votes.dislikes]]) {
+      const number = document.createElement('span');
+      number.textContent = `${icon} ${count}`;
+      badge.append(number);
     }
+    if (row.contains(acceptance)) acceptance.before(badge);
   }
 
   function scheduleScan() {
-    clearTimeout(timer);
-    timer = setTimeout(scan, 400);
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      document.querySelectorAll(rowSelector).forEach(updateRow);
+    });
   }
 
-  const observer = new MutationObserver(scheduleScan);
-  observer.observe(document.documentElement, {
+  new MutationObserver(scheduleScan).observe(document.body, {
     childList: true,
     subtree: true,
+    attributes: true,
+    attributeFilter: ['data-e2e-slug'],
   });
-
-  scan();
+  scheduleScan();
 })();
